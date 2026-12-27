@@ -18,7 +18,7 @@ enum class TransferStatus : std::uint8_t { completed, cancelled, noDevice, error
 
 template<typename Ops>
 struct TransferPool {
-    static constexpr std::size_t InFlight = 4;
+    static constexpr std::size_t inFlight = 4;
 
     Ops&                                            ops;
     std::function<void(std::span<std::byte const>)> onData{};
@@ -32,7 +32,7 @@ struct TransferPool {
     bool start() {
         gone     = false;
         stopping = false;
-        for(std::size_t i = 0; i != InFlight; ++i) {
+        for(std::size_t i = 0; i != inFlight; ++i) {
             if(!ops.submit(i)) {
                 gone = true;
                 return false;
@@ -63,7 +63,7 @@ struct TransferPool {
     // end within `maxRounds` rounds of handleEvents() - never the case unless the transfer layer itself hangs.
     bool cancelAll(std::size_t maxRounds = 1000) {
         stopping = true;
-        for(std::size_t i = 0; i != InFlight; ++i) { ops.cancel(i); }
+        for(std::size_t i = 0; i != inFlight; ++i) { ops.cancel(i); }
         for(std::size_t round = 0; active > 0 && round != maxRounds; ++round) {
             ops.handleEvents();
         }

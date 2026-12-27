@@ -200,17 +200,17 @@ struct LibusbOps {
     // No timeout: a transfer that times out is cancelled, and the order of a cancelled transfer's bytes against the
     // next one's is the kernel's business. The device ends each transfer itself (UsbLog pump() flushes), so a
     // transfer completes as soon as the device has handed over what it had.
-    static constexpr std::size_t TransferSize = 4096;
+    static constexpr std::size_t transferSize = 4096;
 
     struct Slot {
         LibusbOps*                 owner{};
         std::size_t                index{};
         libusb_transfer*           transfer{};
-        std::vector<unsigned char> buffer = std::vector<unsigned char>(TransferSize);
+        std::vector<unsigned char> buffer = std::vector<unsigned char>(transferSize);
     };
 
     libusb_context*                                             ctx{};
-    std::array<Slot, UsbLog::TransferPool<LibusbOps>::InFlight> slots{};
+    std::array<Slot, UsbLog::TransferPool<LibusbOps>::inFlight> slots{};
     UsbLog::TransferPool<LibusbOps>*                            pool{};
 
     LibusbOps(libusb_context*       c,
@@ -321,7 +321,7 @@ bool readLive(Options const&                                         opts,
     bool           announcedWaiting = false;
     bool           stopFlag         = false;   // stopRequested, read on this thread
     std::uint32_t  silentSessions   = 0;
-    constexpr auto SilenceLimit     = std::chrono::milliseconds{2500};
+    constexpr auto silenceLimit     = std::chrono::milliseconds{2500};
     while(!timeUp()) {
         auto dev = openDevice(ctx, opts.serial);
         if(!dev) {
@@ -369,7 +369,7 @@ bool readLive(Options const&                                         opts,
                 if(Clock::now() - lastData > std::chrono::milliseconds{200}) { printer.idle(); }
                 // The device sends a hello every second: silence this long is a stuck endpoint (or a halted core) -
                 // start the session again, which clears the endpoint, instead of waiting for ever.
-                if(Clock::now() - lastData > SilenceLimit) {
+                if(Clock::now() - lastData > silenceLimit) {
                     ++silentSessions;
                     ++counts.deviceSilent;
                     fmt::print(
@@ -377,7 +377,7 @@ bool readLive(Options const&                                         opts,
                       "usblog: nothing from the device for {} s (it sends a hello every second) - "
                       "opening it "
                       "again\n",
-                      std::chrono::duration_cast<std::chrono::seconds>(SilenceLimit).count());
+                      std::chrono::duration_cast<std::chrono::seconds>(silenceLimit).count());
                     stuck = true;
                     break;
                 }

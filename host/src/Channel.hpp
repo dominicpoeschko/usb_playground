@@ -34,7 +34,7 @@ public:
                                  std::chrono::milliseconds timeout) = 0;
 
     // Whether reading and writing may run on two threads at once.
-    virtual bool concurrent() const { return false; }
+    [[nodiscard]] virtual bool concurrent() const { return false; }
 
     // A read timed out with full packets in hand: no zero-length packet ended the message.
     bool transferLeftOpen{};
@@ -70,7 +70,7 @@ public:
       , out_{out}
       , in_{in} {}
 
-    bool concurrent() const override { return true; }
+    [[nodiscard]] bool concurrent() const override { return true; }
 
     std::size_t write(std::span<std::byte const> data,
                       std::chrono::milliseconds  timeout) override {
@@ -85,8 +85,8 @@ public:
     std::size_t readSome(std::span<std::byte>      data,
                          std::chrono::milliseconds timeout) override {
         if(data.empty()) { return 0; }
-        if(surplus_.empty() && data.size() % PacketSize != 0) {
-            surplus_.resize((data.size() / PacketSize + 1) * PacketSize);
+        if(surplus_.empty() && data.size() % packetSize != 0) {
+            surplus_.resize((data.size() / packetSize + 1) * packetSize);
             surplus_.resize(readPackets(surplus_, timeout));
         }
         if(!surplus_.empty()) {
@@ -99,7 +99,7 @@ public:
     }
 
 private:
-    static constexpr std::size_t PacketSize = 64;
+    static constexpr std::size_t packetSize = 64;
 
     std::size_t readPackets(std::span<std::byte>      data,
                             std::chrono::milliseconds timeout) {
@@ -108,7 +108,7 @@ private:
         while(true) {
             int               rc = 0;
             std::size_t const n  = dev_.bulk(in_, data, timeout, rc);
-            if(rc == LIBUSB_ERROR_TIMEOUT && n > 0 && n % PacketSize == 0) {
+            if(rc == LIBUSB_ERROR_TIMEOUT && n > 0 && n % packetSize == 0) {
                 transferLeftOpen = true;
             }
             if(n != 0 || rc != 0 || std::chrono::steady_clock::now() > deadline) { return n; }
@@ -127,9 +127,7 @@ inline std::optional<std::filesystem::path> ttyPath(std::string const& serial) {
     std::error_code             ec;
     for(auto const& entry : std::filesystem::directory_iterator{dir, ec}) {
         auto const file = entry.path().filename().string();
-        if(file.find("usb_playground") != std::string::npos
-           && file.find(serial) != std::string::npos && file.find("-if00") != std::string::npos)
-        {
+        if(file.contains("usb_playground") && file.contains(serial) && file.contains("-if00")) {
             return std::filesystem::canonical(entry.path(), ec);
         }
     }
@@ -153,7 +151,7 @@ public:
         writePort_.assign(::dup(readPort_.native_handle()));
     }
 
-    bool concurrent() const override { return true; }
+    [[nodiscard]] bool concurrent() const override { return true; }
 
     std::size_t write(std::span<std::byte const> data,
                       std::chrono::milliseconds  timeout) override {

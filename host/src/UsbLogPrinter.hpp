@@ -55,7 +55,7 @@ struct Printer {
     std::shared_ptr<Catalog const> fixedCatalog;
 
     // Records a run may hold while its hello has not come (a reader joining mid-run waits up to a second).
-    static constexpr std::size_t MaxPending = 1'000'000;
+    static constexpr std::size_t maxPending = 1'000'000;
 
     Decoder       decoder;
     LineF         out;
@@ -119,19 +119,19 @@ struct Printer {
         }
     }
 
-    bool failed() const {
+    [[nodiscard]] bool failed() const {
         // noHello is not a failure: a reader stopped within a second of joining a run never got to know its image -
         // those records were refused, as they must be, and are reported.
         return counterFailures != 0 || decodeErrors != 0 || anomalies != 0 || wrongImage != 0;
     }
 
-    std::uint64_t lostTotal() const {
+    [[nodiscard]] std::uint64_t lostTotal() const {
         std::uint64_t n = 0;
         for(auto const& c : decoder.stats) { n += c.lost; }
         return n;
     }
 
-    std::uint64_t recordsTotal() const {
+    [[nodiscard]] std::uint64_t recordsTotal() const {
         std::uint64_t n = 0;
         for(auto const& c : decoder.stats) { n += c.records; }
         return n;
@@ -155,7 +155,7 @@ private:
 
     std::map<std::uint16_t, RunState> runs;
 
-    bool anySeen() const {
+    [[nodiscard]] bool anySeen() const {
         for(auto const& c : decoder.stats) {
             if(c.seen) { return true; }
         }
@@ -181,7 +181,7 @@ private:
             return;
         }
         if(!st.helloSeen) {
-            if(st.pending.size() >= MaxPending) {
+            if(st.pending.size() >= maxPending) {
                 st.refused = true;
                 wrongImage += 1
                             + static_cast<std::uint64_t>(
@@ -190,7 +190,7 @@ private:
                 st.pending.clear();
                 line(fmt::format("[usblog] run {}: no hello after {} records - refused",
                                  r.run,
-                                 MaxPending));
+                                 maxPending));
                 return;
             }
             Waiting w{

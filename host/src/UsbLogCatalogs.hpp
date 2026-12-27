@@ -30,9 +30,9 @@ inline std::optional<std::uint32_t> descriptorCrcOfHex(std::filesystem::path con
     if(!in) { return std::nullopt; }
     auto const segments = uc_log::printer::parseIntelHex(in);
     if(!segments) { return std::nullopt; }
-    constexpr std::uint32_t      Magic       = 0x4B49'4352U;
-    constexpr std::size_t        maxSegments = 8;
-    constexpr std::size_t        Bytes       = 12 + 8 * maxSegments;
+    constexpr std::uint32_t      magic          = 0x4B49'4352U;
+    constexpr std::size_t        maxSegments    = 8;
+    constexpr std::size_t        descriptorSize = 12 + 8 * maxSegments;
     std::optional<std::uint32_t> found;
     for(auto const& seg : *segments) {
         auto const& d    = seg.data;
@@ -42,12 +42,13 @@ inline std::optional<std::uint32_t> descriptorCrcOfHex(std::filesystem::path con
                  | (std::to_integer<std::uint32_t>(d[at + 2]) << 16U)
                  | (std::to_integer<std::uint32_t>(d[at + 3]) << 24U);
         };
-        for(std::size_t i = 0; i + Bytes <= d.size(); i += 4) {
-            if(word(i) != Magic) { continue; }
+        for(std::size_t i = 0; i + descriptorSize <= d.size(); i += 4) {
+            if(word(i) != magic) { continue; }
             std::uint32_t const count = word(i + 8);
             if(count == 0 || count > maxSegments) { continue; }
             bool unusedZero = true;
-            for(std::size_t at = i + 12 + 8 * count; at != i + Bytes; at += 4) {
+            for(std::size_t at = i + 12 + 8 * std::size_t{count}; at != i + descriptorSize; at += 4)
+            {
                 if(word(at) != 0) { unusedZero = false; }
             }
             if(!unusedZero) { continue; }

@@ -1,9 +1,9 @@
 // Suites closer to what a device meets in the field: port resets, EP0 traffic during data, full
 // duplex, terminal programs, malformed requests, picotool, suspend and unplug.
+#include "RunProgram.hpp"
 #include "SuiteSupport.hpp"
 
 #include <atomic>
-#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <unistd.h>
@@ -11,7 +11,7 @@
 namespace usbstress {
 namespace {
 
-    constexpr std::uint16_t LangEnglishUs = 0x0409;
+    constexpr std::uint16_t langEnglishUs = 0x0409;
 
     // ---- sysfs ---------------------------------------------------------------------------------
 
@@ -44,7 +44,7 @@ namespace {
 
     bool writable(std::filesystem::path const& file) { return ::access(file.c_str(), W_OK) == 0; }
 
-    constexpr std::string_view SysfsHint
+    constexpr std::string_view sysfsHint
       = "not writable; install usb_playground/udev/99-usb-playground.rules and replug";
 
     // Writes a value and puts the old one back when it goes out of scope.
@@ -212,7 +212,7 @@ int suiteCtrlStorm(Context const& ctx,
                     dev.controlIn(devIn,
                                   LIBUSB_REQUEST_GET_DESCRIPTOR,
                                   0x0302,
-                                  LangEnglishUs,
+                                  langEnglishUs,
                                   buffer),
                   };
                   for(int const rc : results) {
@@ -262,7 +262,7 @@ int suiteCtrlStorm(Context const& ctx,
 
 int suiteDuplex(Context const& ctx,
                 Options const& o) {
-    std::uint32_t const Length = o.scale * 1024U * 1024U;
+    std::uint32_t const length = o.scale * 1024U * 1024U;
 
     Report                      r;
     auto                        dev = open(ctx, o);
@@ -279,7 +279,7 @@ int suiteDuplex(Context const& ctx,
     dev.resetStats();
 
     std::mt19937 rng{23};
-    auto const   out = patternBytes(Length);
+    auto const   out = patternBytes(length);
 
     std::optional<std::string>          inResult;
     std::optional<std::string>          streamResult;
@@ -288,21 +288,21 @@ int suiteDuplex(Context const& ctx,
     std::chrono::steady_clock::duration outTime{};
     std::chrono::steady_clock::duration streamTime{};
 
-    dev.setMode(Mode::duplex, Length);
+    dev.setMode(Mode::duplex, length);
     auto const start = std::chrono::steady_clock::now();
     {
         std::jthread reader{[&] {
-            inResult = readPattern(*ch, Length);
+            inResult = readPattern(*ch, length);
             inTime   = std::chrono::steady_clock::now() - start;
         }};
         std::jthread streamReader{[&] {
             if(!stream) { return; }
-            streamResult = readPattern(*stream, Length);
+            streamResult = readPattern(*stream, length);
             streamTime   = std::chrono::steady_clock::now() - start;
         }};
-        while(written < Length) {
+        while(written < length) {
             auto const chunk
-              = std::span{out}.subspan(written, std::min<std::size_t>(4096, Length - written));
+              = std::span{out}.subspan(written, std::min<std::size_t>(4096, length - written));
             std::size_t const n = ch->write(chunk, 5s);
             written += n;
             if(n < chunk.size()) { break; }
@@ -318,26 +318,26 @@ int suiteDuplex(Context const& ctx,
     }
     r.check(std::format("host to device: {} MiB arrive complete and intact", o.scale),
             [&]() -> std::optional<std::string> {
-                if(written != Length) {
-                    return std::format("only {} of {} bytes accepted", written, Length);
+                if(written != length) {
+                    return std::format("only {} of {} bytes accepted", written, length);
                 }
                 UsbStress::Stats s{};
                 for(int i = 0; i < 50; ++i) {
                     s = dev.stats();
-                    if(s.rxBytes == Length) { break; }
+                    if(s.rxBytes == length) { break; }
                     std::this_thread::sleep_for(100ms);
                 }
                 UsbStress::Adler32 adler;
                 adler.update(out);
-                if(std::uint32_t const rx = s.rxBytes; rx != Length) {
-                    return std::format("device received {} of {} bytes", rx, Length);
+                if(std::uint32_t const rx = s.rxBytes; rx != length) {
+                    return std::format("device received {} of {} bytes", rx, length);
                 }
                 return checkReceived(s, adler.value());
             });
     std::println("        out {:.2f} MiB/s, in {:.2f} MiB/s{}",
                  mibPerSecond(written, outTime),
-                 mibPerSecond(Length, inTime),
-                 stream ? std::format(", stream {:.2f} MiB/s", mibPerSecond(Length, streamTime))
+                 mibPerSecond(length, inTime),
+                 stream ? std::format(", stream {:.2f} MiB/s", mibPerSecond(length, streamTime))
                         : std::string{});
     dev.setMode(Mode::idle);
     // Three bulk flows share one full-speed bus here, so an endpoint may wait over a second for
@@ -381,7 +381,7 @@ struct Pump {
     static void callback(libusb_transfer* t) { static_cast<Pump*>(t->user_data)->done(t); }
 
     void done(libusb_transfer* t) {
-        std::lock_guard const lock{m};
+        std::scoped_lock const lock{m};
         --inFlight;
         if(t->status != LIBUSB_TRANSFER_COMPLETED && t->status != LIBUSB_TRANSFER_TIMED_OUT) {
             if(error.empty()) { error = std::format("transfer status {}", int{t->status}); }
@@ -459,8 +459,8 @@ struct Pump {
 
 int suiteFast(Context const& ctx,
               Options const& o) {
-    std::uint32_t const          Length       = 2U * o.scale * 1024U * 1024U;
-    static constexpr std::size_t TransferSize = 16384;
+    std::uint32_t const          length              = 2U * o.scale * 1024U * 1024U;
+    static constexpr std::size_t defaultTransferSize = 16384;
 
     Report     r;
     auto       dev = open(ctx, o);
@@ -487,12 +487,12 @@ int suiteFast(Context const& ctx,
         Pump                                pump{.ctx          = ctx,
                                                  .dev          = dev,
                                                  .endpoint     = endpoint,
-                                                 .total        = Length,
+                                                 .total        = length,
                                                  .transferSize = transferSize,
                                                  .buffers      = {},
                                                  .transfers    = {}};
         std::chrono::steady_clock::duration elapsed{};
-        dev.setMode(mode, Length);
+        dev.setMode(mode, length);
         auto why = pump.run(inFlight, elapsed);
         dev.setMode(Mode::idle);
         std::println("        {:<34} {:.3f} MiB/s", what, mibPerSecond(pump.received, elapsed));
@@ -500,16 +500,24 @@ int suiteFast(Context const& ctx,
     };
 
     r.check("stream endpoint, one transfer in flight", [&] {
-        return measure("stream, 1 transfer", l.streamEndpoint, Mode::stream, 1, TransferSize);
+        return measure("stream, 1 transfer",
+                       l.streamEndpoint,
+                       Mode::stream,
+                       1,
+                       defaultTransferSize);
     });
     r.check("stream endpoint, 4 transfers in flight", [&] {
-        return measure("stream, 4 transfers", l.streamEndpoint, Mode::stream, 4, TransferSize);
+        return measure("stream, 4 transfers",
+                       l.streamEndpoint,
+                       Mode::stream,
+                       4,
+                       defaultTransferSize);
     });
     r.check("throughput endpoint, one transfer in flight", [&] {
-        return measure("fast, 1 transfer", l.fastEndpoint, Mode::fast, 1, TransferSize);
+        return measure("fast, 1 transfer", l.fastEndpoint, Mode::fast, 1, defaultTransferSize);
     });
     r.check("throughput endpoint, 4 transfers in flight", [&] {
-        return measure("fast, 4 transfers", l.fastEndpoint, Mode::fast, 4, TransferSize);
+        return measure("fast, 4 transfers", l.fastEndpoint, Mode::fast, 4, defaultTransferSize);
     });
     r.check("throughput endpoint, 4 transfers of 64 KiB",
             [&] { return measure("fast, 4 x 64 KiB", l.fastEndpoint, Mode::fast, 4, 65536); });
@@ -520,7 +528,7 @@ int suiteFast(Context const& ctx,
                        l.inEndpoint,
                        Mode::sourceFull,
                        4,
-                       TransferSize);
+                       defaultTransferSize);
     });
     // The stack's byte-stream mixin, on one endpoint: what an application gets without a
     // test-only endpoint like FastIn.
@@ -531,7 +539,7 @@ int suiteFast(Context const& ctx,
                            l.libStreamEndpoint,
                            Mode::libStream,
                            4,
-                           TransferSize);
+                           defaultTransferSize);
         });
     }
 
@@ -554,22 +562,22 @@ int suiteFast(Context const& ctx,
                 Pump                                a{.ctx          = ctx,
                                                       .dev          = dev,
                                                       .endpoint     = l.fastEndpoint,
-                                                      .total        = Length,
-                                                      .transferSize = TransferSize,
+                                                      .total        = length,
+                                                      .transferSize = defaultTransferSize,
                                                       .buffers      = {},
                                                       .transfers    = {}};
                 Pump                                b{.ctx          = ctx,
                                                       .dev          = dev,
                                                       .endpoint     = l.fastEndpoint2,
-                                                      .total        = Length,
-                                                      .transferSize = TransferSize,
+                                                      .total        = length,
+                                                      .transferSize = defaultTransferSize,
                                                       .buffers      = {},
                                                       .transfers    = {}};
                 std::chrono::steady_clock::duration ta{};
                 std::chrono::steady_clock::duration tb{};
                 std::optional<std::string>          whyA;
                 std::optional<std::string>          whyB;
-                dev.setMode(Mode::fast, Length);
+                dev.setMode(Mode::fast, length);
                 auto const start = std::chrono::steady_clock::now();
                 {
                     std::jthread second{[&] { whyB = b.run(4, tb); }};
@@ -609,13 +617,13 @@ int suiteFast(Context const& ctx,
 // stalls per packet, not a slow host.
 int suiteThroughput(Context const& ctx,
                     Options const& o) {
-    std::uint32_t const Length   = 2U * o.scale * 1024U * 1024U;
-    unsigned const      MiB      = 2U * o.scale;
+    std::uint32_t const length   = 2U * o.scale * 1024U * 1024U;
+    unsigned const      mib      = 2U * o.scale;
     auto const          echoTime = std::chrono::seconds{3 * o.scale};
     Report              r;
     auto                dev = open(ctx, o);
     // open() read the device's build with its stats: the floor is the board's and that build's.
-    double const MinMiBps = throughputFloor(o.board, deviceVariant);
+    double const minMiBps = throughputFloor(o.board, deviceVariant);
     auto const   l        = dev.layout();
     auto         ch       = userChannel(dev);
     dev.setMode(Mode::idle);
@@ -631,51 +639,51 @@ int suiteThroughput(Context const& ctx,
                      mibps,
                      bytes,
                      std::chrono::duration<double>(d).count());
-        if(mibps < MinMiBps) {
+        if(mibps < minMiBps) {
             return std::format("{:.3f} MiB/s is below the floor of {} MiB/s for {} {}",
                                mibps,
-                               MinMiBps,
+                               minMiBps,
                                o.board,
                                UsbStress::variantName(deviceVariant));
         }
         return std::nullopt;
     };
 
-    r.check(std::format("device to host (source, full-size chunks): {} MiB", MiB),
+    r.check(std::format("device to host (source, full-size chunks): {} MiB", mib),
             [&]() -> std::optional<std::string> {
                 auto const t0 = std::chrono::steady_clock::now();
-                dev.setMode(Mode::sourceFull, Length);
-                if(auto why = readPattern(*ch, Length)) { return why; }
-                return rate("in", Length, std::chrono::steady_clock::now() - t0);
+                dev.setMode(Mode::sourceFull, length);
+                if(auto why = readPattern(*ch, length)) { return why; }
+                return rate("in", length, std::chrono::steady_clock::now() - t0);
             });
 
     if(l.streamInterface) {
-        r.check(std::format("device to host on the IN-only stream: {} MiB", MiB),
+        r.check(std::format("device to host on the IN-only stream: {} MiB", mib),
                 [&]() -> std::optional<std::string> {
                     dev.claim(*l.streamInterface);
                     UsbChannel stream{dev, 0, l.streamEndpoint};
                     stream.drain();
                     auto const t0 = std::chrono::steady_clock::now();
-                    dev.setMode(Mode::stream, Length);
-                    if(auto why = readPattern(stream, Length)) { return why; }
-                    return rate("stream", Length, std::chrono::steady_clock::now() - t0);
+                    dev.setMode(Mode::stream, length);
+                    if(auto why = readPattern(stream, length)) { return why; }
+                    return rate("stream", length, std::chrono::steady_clock::now() - t0);
                 });
     }
 
-    r.check(std::format("host to device (sink): {} MiB, checked", MiB),
+    r.check(std::format("host to device (sink): {} MiB, checked", mib),
             [&]() -> std::optional<std::string> {
                 dev.setMode(Mode::sink);
                 std::this_thread::sleep_for(100ms);
                 dev.resetStats();
                 std::this_thread::sleep_for(100ms);
                 std::mt19937 rng{30};
-                auto const   data    = patternBytes(Length);
+                auto const   data    = patternBytes(length);
                 std::size_t  written = 0;
                 auto const   t0      = std::chrono::steady_clock::now();
-                while(written < Length) {
+                while(written < length) {
                     auto const chunk
                       = std::span{data}.subspan(written,
-                                                std::min<std::size_t>(4096, Length - written));
+                                                std::min<std::size_t>(4096, length - written));
                     std::size_t const n = ch->write(chunk, 5s);
                     written += n;
                     if(n < chunk.size()) { break; }
@@ -687,16 +695,16 @@ int suiteThroughput(Context const& ctx,
                     std::this_thread::sleep_for(20ms);
                 }
                 auto const elapsed = std::chrono::steady_clock::now() - t0;
-                if(written != Length) {
-                    return std::format("only {} of {} bytes accepted", written, Length);
+                if(written != length) {
+                    return std::format("only {} of {} bytes accepted", written, length);
                 }
-                if(std::uint32_t const rx = s.rxBytes; rx != Length) {
-                    return std::format("device received {} of {} bytes", rx, Length);
+                if(std::uint32_t const rx = s.rxBytes; rx != length) {
+                    return std::format("device received {} of {} bytes", rx, length);
                 }
                 UsbStress::Adler32 adler;
                 adler.update(data);
                 if(auto why = checkReceived(s, adler.value())) { return why; }
-                return rate("out", Length, elapsed);
+                return rate("out", length, elapsed);
             });
 
     r.check(std::format("echo: {}-byte messages for {} s", maxMessage, echoTime.count()),
@@ -736,7 +744,7 @@ int suiteThroughput(Context const& ctx,
 // the board's probe - RTT traffic is work for the core too.
 int suiteCpu(Context const& ctx,
              Options const& o) {
-    auto const Window = std::chrono::seconds{3 * o.scale};
+    auto const window = std::chrono::seconds{3 * o.scale};
 
     Report     r;
     auto       dev = open(ctx, o);
@@ -781,7 +789,7 @@ int suiteCpu(Context const& ctx,
 
     r.check("an idle device, as the reference", [&]() -> std::optional<std::string> {
         auto const a = sample();
-        std::this_thread::sleep_for(Window);
+        std::this_thread::sleep_for(window);
         auto const b = sample();
         if(b.stats.cpuHz == 0) { return "the device reports no core clock"; }
         double const seconds = std::chrono::duration<double>(b.at - a.at).count();
@@ -832,7 +840,7 @@ int suiteCpu(Context const& ctx,
         }
         auto const    a     = sample();
         std::uint64_t bytes = 0;
-        while(std::chrono::steady_clock::now() - a.at < Window) {
+        while(std::chrono::steady_clock::now() - a.at < window) {
             std::size_t const n = in.readSome(buffer, 2s);
             if(n == 0) { break; }
             bytes += n;
@@ -889,7 +897,7 @@ int suiteCpu(Context const& ctx,
         }
         auto const          a     = sample();
         std::uint64_t const start = written;
-        while(std::chrono::steady_clock::now() - a.at < Window) {
+        while(std::chrono::steady_clock::now() - a.at < window) {
             std::size_t const n = next();
             written += n;
             if(n != 4096) { break; }
@@ -916,7 +924,7 @@ int suiteCpu(Context const& ctx,
         std::mt19937  rng{32};
         auto const    a     = sample();
         std::uint64_t bytes = 0;
-        while(std::chrono::steady_clock::now() - a.at < Window) {
+        while(std::chrono::steady_clock::now() - a.at < window) {
             if(auto why = echoOnce(*ch, randomBytes(rng, maxMessage))) {
                 return std::format("after {} bytes: {}", bytes, *why);
             }
@@ -1021,17 +1029,17 @@ int suiteTtyReopen(Context const& ctx,
 
     r.check("data queued while the port is closed (DTR off) arrives once it is opened",
             [&]() -> std::optional<std::string> {
-                static constexpr std::uint32_t Length = 100'000;
+                static constexpr std::uint32_t length = 100'000;
                 dev.setMode(Mode::idle);
                 std::this_thread::sleep_for(200ms);
                 dev.resetStats();
-                dev.setMode(Mode::source, Length);
+                dev.setMode(Mode::source, length);
                 std::this_thread::sleep_for(1s);
                 if(std::uint32_t const tx = dev.stats().txBytes; tx != 0) {
                     return std::format("{} bytes were sent although no one had the port open", tx);
                 }
                 TtyChannel tty{path};
-                return readPattern(tty, Length);
+                return readPattern(tty, length);
             });
     dev.setMode(Mode::idle);
     r.check("device counters clean", [&] { return healthyNoReboot(dev); });
@@ -1077,7 +1085,7 @@ int suiteBadRequests(Context const& ctx,
             true,   devIn,
             6, 0x0201,
             0, 255                                                                                                   },
-      Probe{                          "GET_DESCRIPTOR(string 0x40)",  true,   devIn,    6, 0x0340, LangEnglishUs, 255},
+      Probe{                          "GET_DESCRIPTOR(string 0x40)",  true,   devIn,    6, 0x0340, langEnglishUs, 255},
       Probe{                    "GET_DESCRIPTOR(unknown type 0x42)",  true,   devIn,    6, 0x4200,             0, 255},
       Probe{                                       "SET_DESCRIPTOR", false,  devOut,    7, 0x0100,             0,   0},
       Probe{    "SET_FEATURE(DEVICE_REMOTE_WAKEUP), not advertised", false,  devOut,    3,      1,             0,   0},
@@ -1195,21 +1203,10 @@ int suiteBadRequests(Context const& ctx,
 int suitePicotool(Context const& ctx,
                   Options const& o) {
     Report r;
-    auto   run = [](std::string const& cmd, std::string& output) {
-        std::FILE* const pipe = ::popen((cmd + " 2>&1").c_str(), "r");
-        if(pipe == nullptr) { return -1; }
-        std::array<char, 512> line{};
-        while(std::fgets(line.data(), static_cast<int>(line.size()), pipe) != nullptr) {
-            output += line.data();
-        }
-        return ::pclose(pipe);
-    };
-    auto location = [&] {
+    auto   location = [&] {
         auto const  dev = open(ctx, o);
         auto* const d   = libusb_get_device(dev.handle());
-        return std::format("--bus {} --address {}",
-                           libusb_get_bus_number(d),
-                           libusb_get_device_address(d));
+        return std::pair<int, int>{libusb_get_bus_number(d), libusb_get_device_address(d)};
     };
     auto rebootedSince
       = [&](std::chrono::steady_clock::time_point t) -> std::optional<std::string> {
@@ -1233,7 +1230,7 @@ int suitePicotool(Context const& ctx,
         return r.failures;
     }
 
-    if(::system("command -v picotool >/dev/null 2>&1") != 0) {
+    if(std::string version; runProgram({"picotool", "version"}, version) == -1) {
         r.skip("picotool", "picotool is not installed");
         return r.failures;
     }
@@ -1244,7 +1241,7 @@ int suitePicotool(Context const& ctx,
       [&]() -> std::optional<std::string> {
           std::string out;
           auto const  t0 = std::chrono::steady_clock::now();
-          if(int const rc = run("picotool reboot -u -f " + location(), out); rc != 0) {
+          if(int const rc = runProgram(picotoolReboot({"-u", "-f"}, location()), out); rc != 0) {
               return std::format("exit {}: {}", rc, out.substr(0, 300));
           }
           std::optional<std::pair<int, int>> bootsel;
@@ -1254,12 +1251,7 @@ int suitePicotool(Context const& ctx,
           }
           if(!bootsel) { return "no board in BOOTSEL appeared"; }
           out.clear();
-          if(int const rc = run(std::format("picotool reboot --bus {} --address {}",
-                                            bootsel->first,
-                                            bootsel->second),
-                                out);
-             rc != 0)
-          {
+          if(int const rc = runProgram(picotoolReboot({}, *bootsel), out); rc != 0) {
               return std::format("back to the application: exit {}: {}", rc, out.substr(0, 300));
           }
           return rebootedSince(t0);
@@ -1268,7 +1260,8 @@ int suitePicotool(Context const& ctx,
             [&]() -> std::optional<std::string> {
                 std::string out;
                 auto const  t0 = std::chrono::steady_clock::now();
-                if(int const rc = run("picotool reboot -a -f " + location(), out); rc != 0) {
+                if(int const rc = runProgram(picotoolReboot({"-a", "-f"}, location()), out);
+                   rc != 0) {
                     return std::format("exit {}: {}", rc, out.substr(0, 300));
                 }
                 return rebootedSince(t0);
@@ -1290,7 +1283,7 @@ int suiteSuspend(Context const& ctx,
     }
     if(!writable(path / "power/control") || !writable(path / "power/autosuspend_delay_ms")) {
         r.skip("runtime suspend and resume",
-               std::format("{}: {}", (path / "power").string(), SysfsHint));
+               std::format("{}: {}", (path / "power").string(), sysfsHint));
         return r.failures;
     }
 
@@ -1338,8 +1331,8 @@ int suiteUnplug(Context const& ctx,
         dev.resetStats();
         path = sysfsPath(dev);
     }
-    std::error_code const ec;
-    auto const port = std::filesystem::canonical(path / "port", const_cast<std::error_code&>(ec));
+    std::error_code ec;
+    auto const      port = std::filesystem::canonical(path / "port", ec);
 
     auto afterReturn = [&](std::string_view what) -> std::optional<std::string> {
         auto dev = open(ctx, o, 15s);
@@ -1353,7 +1346,7 @@ int suiteUnplug(Context const& ctx,
 
     if(!writable(path / "authorized")) {
         r.skip("deauthorize and authorize",
-               std::format("{}: {}", (path / "authorized").string(), SysfsHint));
+               std::format("{}: {}", (path / "authorized").string(), sysfsHint));
     } else {
         r.check("authorized 0 then 1: the host drops and takes the device back",
                 [&]() -> std::optional<std::string> {
@@ -1372,7 +1365,7 @@ int suiteUnplug(Context const& ctx,
         r.skip("port disable and enable (a logical unplug)",
                std::format("{}: {}",
                            (port.empty() ? path / "port" : port / "disable").string(),
-                           SysfsHint));
+                           sysfsHint));
     } else {
         r.check("hub port disabled for 2 s and enabled: the device re-enumerates without a reboot",
                 [&]() -> std::optional<std::string> {

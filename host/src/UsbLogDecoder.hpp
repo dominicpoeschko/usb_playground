@@ -161,9 +161,9 @@ struct Decoder {
     }
 
     // Bytes waiting for the rest of their record (or for the confirmation of a first one).
-    std::size_t pending() const { return buffer.size(); }
+    [[nodiscard]] std::size_t pending() const { return buffer.size(); }
 
-    bool inSync() const { return synced; }
+    [[nodiscard]] bool inSync() const { return synced; }
 
 private:
     enum class Verdict : std::uint8_t { ok, bad, needMore };

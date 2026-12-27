@@ -12,6 +12,7 @@
 #include "UsbLogWire.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -47,7 +48,7 @@ struct Fake {
     static inline std::size_t     core_{0};
     // set by a test to make a fault-context record find the lock taken
     static inline bool lockBusy{false};
-    // the image CRC the hello says (the catalogs the test printer knows: KnownCrcA, KnownCrcB)
+    // the image CRC the hello says (the catalogs the test printer knows: knownCrcA, knownCrcB)
     static inline std::uint32_t crc{0x1111'1111U};
 };
 
@@ -85,8 +86,8 @@ struct FakePlatform {
     };
 };
 
-constexpr std::size_t QueueBytes = 1024;
-using Cfg                        = UsbLog::Config<FakePlatform, QueueBytes, 512, 2>;
+constexpr std::size_t queueBytes = 1024;
+using Cfg                        = UsbLog::Config<FakePlatform, queueBytes, 512, 2>;
 using Backend                    = UsbLog::Backend<Cfg>;
 
 // The bulk endpoint pump() hands the queue to: takes up to `room` bytes a call.
@@ -139,11 +140,14 @@ template<>
 struct ComBackend<Tag::User> : Backend {
     static void write(std::span<std::byte const> data) {
         Backend::write(data);
-        if(Preempt::countdown > 0 && --Preempt::countdown == 0) {
-            auto const saved = Fake::context_;
-            Fake::context_   = UsbLog::Context::isr;
-            Preempt::isr();
-            Fake::context_ = saved;
+        if(Preempt::countdown > 0) {
+            --Preempt::countdown;
+            if(Preempt::countdown == 0) {
+                auto const saved = Fake::context_;
+                Fake::context_   = UsbLog::Context::isr;
+                Preempt::isr();
+                Fake::context_ = saved;
+            }
         }
     }
 };
@@ -165,8 +169,8 @@ struct Decoded {
     UsbLog::Printer                                printer;
 };
 
-constexpr std::uint32_t KnownCrcA = 0x1111'1111U;
-constexpr std::uint32_t KnownCrcB = 0x2222'2222U;
+constexpr std::uint32_t knownCrcA = 0x1111'1111U;
+constexpr std::uint32_t knownCrcB = 0x2222'2222U;
 
 // usblog's own lines (no entry): the tests look for what they name.
 std::vector<std::string> lineLog;
@@ -180,9 +184,9 @@ void attach(Decoded& d) {
         }
     };
     d.printer.resolve = [](std::uint32_t crc) -> std::shared_ptr<UsbLog::Printer::Catalog const> {
-        if(crc != KnownCrcA && crc != KnownCrcB) { return nullptr; }
+        if(crc != knownCrcA && crc != knownCrcB) { return nullptr; }
         auto c        = std::make_shared<UsbLog::Printer::Catalog>();
-        c->name       = crc == KnownCrcA ? "A" : "B";
+        c->name       = crc == knownCrcA ? "A" : "B";
         c->frameCheck = REMOTE_FMT_FRAME_CHECK != 0;   // the frames of this TU, the test's image
         return c;
     };
@@ -387,16 +391,28 @@ void slowAndAbsentHost() {
     CHECK(d.printer.counterFailures == 0, "counter steps explained");
 }
 
+// The first number of a message "fz <number> ...".
+std::optional<int> fzNumber(std::string_view message) {
+    constexpr std::string_view prefix{"fz "};
+    if(!message.starts_with(prefix)) { return std::nullopt; }
+    message.remove_prefix(prefix.size());
+    int number = 0;
+    if(std::from_chars(message.data(), message.data() + message.size(), number).ec != std::errc{}) {
+        return std::nullopt;
+    }
+    return number;
+}
+
 // The stream cut anywhere (a reader starting late, a reset dropping half a record) and garbage in between: no
 // record that was not sent is ever printed, and sent == received + lost from the first record on.
 void cutAndGarbageFuzz() {
     resetAll();
-    constexpr int          Lines = 300;
+    constexpr int          lines = 300;
     std::vector<std::byte> stream;
-    for(int i = 0; i != Lines; ++i) {
+    for(int i = 0; i != lines; ++i) {
         UC_LOG_I("fz {} {}",
                  i,
-                 std::string(static_cast<std::size_t>(i % 37), 'a' + static_cast<char>(i % 26)));
+                 std::string(static_cast<std::size_t>(i % 37), static_cast<char>('a' + (i % 26))));
         pumpAll();
     }
     stream = FakeStream::wire;
@@ -426,14 +442,15 @@ void cutAndGarbageFuzz() {
         decodeInto(d, m, 1 + rng() % 70);
         bool allSent = true;
         for(auto const& msg : d.messages) {
-            int n = -1;
-            if(std::sscanf(msg.c_str(), "fz %d", &n) != 1 || n < 0 || n >= Lines) {
+            int const n = fzNumber(msg).value_or(-1);
+            if(n < 0 || n >= lines) {
                 allSent = false;
+                continue;
             }
             std::string const expect = fmt::format(
               "fz {} {}",
               n,
-              std::string(static_cast<std::size_t>(n % 37), 'a' + static_cast<char>(n % 26)));
+              std::string(static_cast<std::size_t>(n % 37), static_cast<char>('a' + (n % 26))));
             if(msg != expect) { allSent = false; }
         }
         CHECK(allSent, "every printed record is one that was sent, byte for byte");
@@ -441,10 +458,8 @@ void cutAndGarbageFuzz() {
         CHECK(d.printer.counterFailures == 0,
               "every counter step is explained by announced losses");
         if(!d.messages.empty()) {
-            int first = 0;
-            int last  = 0;
-            std::sscanf(d.messages.front().c_str(), "fz %d", &first);
-            std::sscanf(d.messages.back().c_str(), "fz %d", &last);
+            int const first = fzNumber(d.messages.front()).value_or(0);
+            int const last  = fzNumber(d.messages.back()).value_or(0);
             CHECK(d.messages.size() + d.printer.lostTotal()
                     == static_cast<std::size_t>(last - first + 1),
                   "between the first and the last record: received + lost == sent");
@@ -548,13 +563,13 @@ void packetInsideARecordIsNotARecord() {
 // The queue as a real single-producer/single-consumer pair: one thread logs, another pumps (run it under TSan).
 void concurrentProducerAndPump() {
     resetAll();
-    constexpr int     Lines = 50'000;
+    constexpr int     lines = 50'000;
     std::atomic<bool> done{false};
     std::thread       consumer{[&] {
         while(!done.load(std::memory_order_acquire)) { Backend::pump<FakeStream>(); }
         pumpAll();
     }};
-    for(int i = 0; i != Lines; ++i) { UC_LOG_I("cc {}", i); }
+    for(int i = 0; i != lines; ++i) { UC_LOG_I("cc {}", i); }
     done.store(true, std::memory_order_release);
     consumer.join();
     pumpAll();
@@ -562,7 +577,7 @@ void concurrentProducerAndPump() {
     attach(d);
     d.printer.counter.emplace("cc (\\d+)");
     decodeInto(d, wire(), 4096);
-    CHECK(d.messages.size() + d.printer.lostTotal() == Lines,
+    CHECK(d.messages.size() + d.printer.lostTotal() == lines,
           "received + lost == sent across threads");
     CHECK(d.printer.lostTotal() == Backend::stats[0].dropped, "lost == dropped");
     CHECK(d.printer.counterFailures == 0, "counter steps explained");
@@ -620,6 +635,7 @@ std::string intelHex(std::uint32_t                 address,
             return out + fmt::format("{:02X}\n", (0x100U - (sum & 0xFFU)) & 0xFFU);
         };
     std::vector<std::uint8_t> payload;
+    payload.reserve(data.size());
     for(auto const b : data) { payload.push_back(std::to_integer<std::uint8_t>(b)); }
     return record(
              4,
@@ -632,13 +648,13 @@ std::string intelHex(std::uint32_t                 address,
 // catalog, an image without one is refused (counted, never decoded), and the hex resolver finds the CRC.
 void imagesPerRun() {
     resetAll();
-    Fake::crc = KnownCrcA;
+    Fake::crc = knownCrcA;
     UC_LOG_I("img {}", 0);
     UC_LOG_I("img {}", 1);
     while(Backend::pump<FakeStream>() != 0) {}   // no periodic hello: only the run's first
     auto const runA = FakeStream::wire;
     resetAll();
-    Fake::crc = KnownCrcB;
+    Fake::crc = knownCrcB;
     UC_LOG_I("img {}", 2);
     pumpAll();
     auto const runB = FakeStream::wire;
@@ -660,15 +676,14 @@ void imagesPerRun() {
     CHECK(d.messages.size() == 3, "runs A and B decoded");
     CHECK(d.printer.wrongImage == 1, "run C's record refused");
     CHECK(d.printer.failed(), "and the run fails");
-    CHECK(std::ranges::count_if(
-            lineLog,
-            [](std::string const& l) { return l.find("strings from A") != std::string::npos; })
-              == 1
-            && std::ranges::count_if(
-                 lineLog,
-                 [](std::string const& l) { return l.find("strings from B") != std::string::npos; })
-                 == 1,
-          "each run named its catalog");
+    CHECK(
+      std::ranges::count_if(lineLog,
+                            [](std::string const& l) { return l.contains("strings from A"); })
+          == 1
+        && std::ranges::count_if(lineLog,
+                                 [](std::string const& l) { return l.contains("strings from B"); })
+             == 1,
+      "each run named its catalog");
 
     // a reader that joins after the run's first hello: its records wait for the next one
     Decoded late;
@@ -800,7 +815,7 @@ void frameCheckFromTheCatalog() {
     std::string error;
     CHECK(UsbLog::Catalogs::loadFile(dir / "a_string_constants.json", error) == nullptr,
           "no Sites: malformed, refused");
-    CHECK(error.find("Sites") != std::string::npos, "and the error names the key");
+    CHECK(error.contains("Sites"), "and the error names the key");
     auto const b = UsbLog::Catalogs::loadFile(dir / "b_string_constants.json", error);
     CHECK(b && b->frameCheck, "FrameCheck true");
     auto const cc = UsbLog::Catalogs::loadFile(dir / "c_string_constants.json", error);
@@ -808,7 +823,7 @@ void frameCheckFromTheCatalog() {
     error.clear();
     CHECK(UsbLog::Catalogs::loadFile(dir / "d_string_constants.json", error) == nullptr,
           "no FrameCheck: malformed, refused");
-    CHECK(error.find("FrameCheck") != std::string::npos, "and the error names the key");
+    CHECK(error.contains("FrameCheck"), "and the error names the key");
 }
 #endif
 
@@ -1043,7 +1058,7 @@ int writeFixture(std::string const& dir) {
       << R"(, "Types": {}})";
     // the image's hex: only the CRC descriptor, which is all usblog looks for (UsbLogCatalogs.hpp)
     std::ofstream{dir + "/usblog_fixture_flash.hex"}
-      << intelHex(0x1000'0000U, descriptorBytes(KnownCrcA));
+      << intelHex(0x1000'0000U, descriptorBytes(knownCrcA));
     return 0;
 }
 

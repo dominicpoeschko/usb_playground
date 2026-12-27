@@ -68,7 +68,7 @@ int main(int    argc,
         } else if(!haveMain && (a == "tty" || a == "bulk")) {
             options.main = a == "tty" ? usbstress::Main::tty : usbstress::Main::bulk;
             haveMain     = true;
-        } else if(suite.empty() && !a.starts_with("-")) {
+        } else if(suite.empty() && !a.starts_with('-')) {
             suite = a;
         } else {
             usage();

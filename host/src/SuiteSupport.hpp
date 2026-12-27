@@ -49,7 +49,7 @@ struct Report {
     // Runs one check; a thrown exception is its failure.
     void check(std::string_view                                   what,
                std::function<std::optional<std::string>()> const& body) {
-        if(!onlyChecks.empty() && what.find(onlyChecks) == std::string_view::npos) { return; }
+        if(!onlyChecks.empty() && !what.contains(onlyChecks)) { return; }
         try {
             if(auto const why = body()) {
                 fail(what, *why);
@@ -269,7 +269,7 @@ inline std::optional<std::string> healthy(Device const& dev) {
 // Kvasir::PM::ResetCause, in its declaration order - the RP2040 / RP2350 one. A SAM D21 counts
 // differently (por, bod12, bod33, ext, wdt, syst), so its causes print under the wrong names.
 constexpr std::string_view resetCauseName(std::uint8_t cause) {
-    static constexpr std::array<std::string_view, 11> Names{"watchdog_force",
+    static constexpr std::array<std::string_view, 11> names{"watchdog_force",
                                                             "watchdog_timer",
                                                             "rescue",
                                                             "dp_reset_req",
@@ -280,7 +280,7 @@ constexpr std::string_view resetCauseName(std::uint8_t cause) {
                                                             "run_low",
                                                             "swcore_pd",
                                                             "unknown"};
-    return cause < Names.size() ? Names[cause] : "?";
+    return cause < names.size() ? names[cause] : "?";
 }
 
 // After a failure: whether the device is still there and whether it was reset meanwhile.
@@ -339,6 +339,17 @@ findBootsel(Context const& ctx) {
     }
     libusb_free_device_list(list, 1);
     return found;
+}
+
+// The command line of `picotool reboot` for the board at this bus and address.
+inline std::vector<std::string> picotoolReboot(std::vector<std::string> const& how,
+                                               std::pair<int,
+                                                         int> const&           at) {
+    std::vector<std::string> command{"picotool", "reboot"};
+    command.insert(command.end(), how.begin(), how.end());
+    command.insert(command.end(),
+                   {"--bus", std::to_string(at.first), "--address", std::to_string(at.second)});
+    return command;
 }
 
 // The suites of RealWorldSuites.cpp.

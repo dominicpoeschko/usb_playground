@@ -127,7 +127,7 @@ public:
     Context(Context const&)            = delete;
     Context& operator=(Context const&) = delete;
 
-    libusb_context* get() const { return ctx_; }
+    [[nodiscard]] libusb_context* get() const { return ctx_; }
 
 private:
     libusb_context* ctx_{};
@@ -145,7 +145,7 @@ struct Completion {
     static void callback(libusb_transfer* t) {
         auto* const self = static_cast<Completion*>(t->user_data);
         {
-            std::lock_guard const lock{self->m};
+            std::scoped_lock const lock{self->m};
             self->done   = true;
             self->status = t->status;
             self->actual = t->actual_length;
@@ -154,7 +154,7 @@ struct Completion {
     }
 
     // What came back, as a libusb error code.
-    int result() const {
+    [[nodiscard]] int result() const {
         switch(status) {
         case LIBUSB_TRANSFER_COMPLETED: return 0;
         case LIBUSB_TRANSFER_TIMED_OUT: return LIBUSB_ERROR_TIMEOUT;
@@ -214,15 +214,15 @@ public:
         libusb_close(handle_);
     }
 
-    libusb_device_handle* handle() const { return handle_; }
+    [[nodiscard]] libusb_device_handle* handle() const { return handle_; }
 
-    Main main() const { return main_; }
+    [[nodiscard]] Main main() const { return main_; }
 
-    Layout layout() const { return Layout::of(main_); }
+    [[nodiscard]] Layout layout() const { return Layout::of(main_); }
 
-    std::string const& serial() const { return serial_; }
+    [[nodiscard]] std::string const& serial() const { return serial_; }
 
-    std::string stringDescriptor(std::uint8_t index) const {
+    [[nodiscard]] std::string stringDescriptor(std::uint8_t index) const {
         if(index == 0) { return {}; }
         std::array<unsigned char, 256> buffer{};
         int const n = libusb_get_string_descriptor_ascii(handle_,
@@ -236,12 +236,12 @@ public:
 
     // ---- raw control transfers; the libusb return code, bytes or a negative error ----------
 
-    int controlIn(std::uint8_t         requestType,
-                  std::uint8_t         request,
-                  std::uint16_t        value,
-                  std::uint16_t        index,
-                  std::span<std::byte> data,
-                  unsigned             timeoutMs = 1000) const {
+    [[nodiscard]] int controlIn(std::uint8_t         requestType,
+                                std::uint8_t         request,
+                                std::uint16_t        value,
+                                std::uint16_t        index,
+                                std::span<std::byte> data,
+                                unsigned             timeoutMs = 1000) const {
         return libusb_control_transfer(handle_,
                                        static_cast<std::uint8_t>(requestType | LIBUSB_ENDPOINT_IN),
                                        request,
@@ -253,12 +253,12 @@ public:
     }
 
     // With a data stage.
-    int controlOutData(std::uint8_t               requestType,
-                       std::uint8_t               request,
-                       std::uint16_t              value,
-                       std::uint16_t              index,
-                       std::span<std::byte const> data,
-                       unsigned                   timeoutMs = 1000) const {
+    [[nodiscard]] int controlOutData(std::uint8_t               requestType,
+                                     std::uint8_t               request,
+                                     std::uint16_t              value,
+                                     std::uint16_t              index,
+                                     std::span<std::byte const> data,
+                                     unsigned                   timeoutMs = 1000) const {
         std::vector<std::byte> copy{data.begin(), data.end()};   // libusb wants it writable
         return libusb_control_transfer(handle_,
                                        requestType,
@@ -270,11 +270,11 @@ public:
                                        timeoutMs);
     }
 
-    int controlOut(std::uint8_t  requestType,
-                   std::uint8_t  request,
-                   std::uint16_t value,
-                   std::uint16_t index,
-                   unsigned      timeoutMs = 1000) const {
+    [[nodiscard]] int controlOut(std::uint8_t  requestType,
+                                 std::uint8_t  request,
+                                 std::uint16_t value,
+                                 std::uint16_t index,
+                                 unsigned      timeoutMs = 1000) const {
         return libusb_control_transfer(handle_,
                                        requestType,
                                        request,
@@ -285,9 +285,9 @@ public:
                                        timeoutMs);
     }
 
-    std::vector<std::byte> getDescriptor(std::uint8_t  type,
-                                         std::uint8_t  index,
-                                         std::uint16_t wLength) const {
+    [[nodiscard]] std::vector<std::byte> getDescriptor(std::uint8_t  type,
+                                                       std::uint8_t  index,
+                                                       std::uint16_t wLength) const {
         std::vector<std::byte> data(wLength);
         int const n = controlIn(reqType(LIBUSB_REQUEST_TYPE_STANDARD, LIBUSB_RECIPIENT_DEVICE),
                                 LIBUSB_REQUEST_GET_DESCRIPTOR,
@@ -321,7 +321,7 @@ public:
 
     void resetStats() const { vendor(UsbStress::Request::resetStats); }
 
-    UsbStress::Stats stats() const {
+    [[nodiscard]] UsbStress::Stats stats() const {
         std::array<std::byte, sizeof(UsbStress::Stats)> raw{};
         int const n = controlIn(reqType(LIBUSB_REQUEST_TYPE_VENDOR, LIBUSB_RECIPIENT_DEVICE),
                                 std::to_underlying(UsbStress::Request::getStats),

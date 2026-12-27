@@ -3,6 +3,7 @@
 // cannot poison the next.
 #include "Suites.hpp"
 
+#include "RunProgram.hpp"
 #include "SuiteSupport.hpp"
 
 #include <algorithm>
@@ -10,7 +11,6 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <exception>
 #include <format>
 #include <functional>
@@ -115,7 +115,7 @@ namespace {
                         std::string_view const text{
                           static_cast<char const*>(static_cast<void const*>(set.data())),
                           set.size()};
-                        if(text.find("WINUSB") == std::string_view::npos) {
+                        if(!text.contains("WINUSB")) {
                             return "no WINUSB compatible ID in the set";
                         }
                         return std::nullopt;
@@ -252,10 +252,10 @@ namespace {
                     [&] { return echoOnce(*ch, randomBytes(rng, size)); });
         }
 
-        static constexpr std::uint32_t SourceLength = 200'000;
+        static constexpr std::uint32_t sourceLength = 200'000;
         r.check("source 200000 bytes in chunks around 64 and the largest message", [&] {
-            dev.setMode(Mode::source, SourceLength);
-            return readPattern(*ch, SourceLength);
+            dev.setMode(Mode::source, sourceLength);
+            return readPattern(*ch, sourceLength);
         });
         dev.setMode(Mode::idle);
 
@@ -264,20 +264,20 @@ namespace {
             r.check(
               "messages of 0 bytes to the largest, empty ones back to back: one transfer each",
               [&]() -> std::optional<std::string> {
-                  static constexpr std::size_t Cycles = 20;
+                  static constexpr std::size_t cycles = 20;
                   auto const                   max    = static_cast<std::uint16_t>(maxMessage);
                   std::array<std::uint16_t, UsbStress::messageSizes.size()> sizes{};
                   for(std::size_t i = 0; i != sizes.size(); ++i) {
                       sizes[i] = UsbStress::messageSize(i, max);
                   }
                   std::uint32_t const total
-                    = Cycles * std::accumulate(sizes.begin(), sizes.end(), std::uint32_t{0});
+                    = cycles * std::accumulate(sizes.begin(), sizes.end(), std::uint32_t{0});
                   auto const l = dev.layout();
                   ch->drain();
                   dev.setMode(Mode::messages, total);
                   std::array<std::byte, 16384> buffer{};
                   std::uint64_t                offset = 0;
-                  for(std::size_t i = 0; i != Cycles * sizes.size(); ++i) {
+                  for(std::size_t i = 0; i != cycles * sizes.size(); ++i) {
                       std::size_t const want = sizes[i % sizes.size()];
                       int               rc   = 0;
                       std::size_t const n    = dev.bulk(l.inEndpoint, buffer, 1s, rc);
@@ -347,8 +347,8 @@ namespace {
                         dev.claim(*l.streamInterface);
                         UsbChannel stream{dev, 0, l.streamEndpoint};
                         stream.drain();
-                        dev.setMode(Mode::stream, SourceLength);
-                        return readPattern(stream, SourceLength);
+                        dev.setMode(Mode::stream, sourceLength);
+                        return readPattern(stream, sourceLength);
                     });
             dev.setMode(Mode::idle);
         }
@@ -464,7 +464,7 @@ namespace {
     int suiteMidStream(Context const& ctx,
                        Options const& o) {
         Report              r;
-        std::uint32_t const Length = 300'000 * o.scale;
+        std::uint32_t const length = 300'000 * o.scale;
         {
             auto       dev = open(ctx, o);
             auto const l   = dev.layout();
@@ -489,7 +489,7 @@ namespace {
                 dev.setMode(Mode::idle);
                 libusb_clear_halt(dev.handle(), f.endpoint);
                 UsbChannel{dev, 0, f.endpoint}.drain();
-                dev.setMode(f.mode, Length);
+                dev.setMode(f.mode, length);
             };
             auto const epStatus = reqType(LIBUSB_REQUEST_TYPE_STANDARD, LIBUSB_RECIPIENT_ENDPOINT);
 
@@ -500,8 +500,8 @@ namespace {
                             std::mt19937                                 rng{50};
                             std::uniform_int_distribution<std::uint64_t> step{1, 30'000};
                             std::uint64_t                                got = 0;
-                            while(got < Length) {
-                                auto const until = std::min<std::uint64_t>(Length, got + step(rng));
+                            while(got < length) {
+                                auto const until = std::min<std::uint64_t>(length, got + step(rng));
                                 if(auto why = readOn(dev, f.endpoint, got, until, 1s, 1)) {
                                     return why;
                                 }
@@ -526,12 +526,12 @@ namespace {
                       std::mt19937                               rng{51};
                       std::uniform_int_distribution<std::size_t> packets{1, 7};
                       std::uint64_t                              got = 0;
-                      while(got < Length) {
+                      while(got < length) {
                           std::size_t const size = 64 * packets(rng);
                           if(auto why = readOn(dev,
                                                f.endpoint,
                                                got,
-                                               std::min<std::uint64_t>(Length, got + size),
+                                               std::min<std::uint64_t>(length, got + size),
                                                1s,
                                                1,
                                                nullptr,
@@ -554,10 +554,10 @@ namespace {
                       start(f);
                       std::uint64_t got = 0;
                       for(std::uint64_t const until :
-                          {std::uint64_t{70'001}, std::uint64_t{Length}})
+                          {std::uint64_t{70'001}, std::uint64_t{length}})
                       {
                           if(auto why = readOn(dev, f.endpoint, got, until, 1s, 1)) { return why; }
-                          if(until == Length) { break; }
+                          if(until == length) { break; }
                           if(int const rc
                              = dev.controlOut(epStatus, LIBUSB_REQUEST_SET_FEATURE, 0, f.endpoint);
                              rc < 0)
@@ -567,7 +567,7 @@ namespace {
                           // What was on its way may still arrive; after it, only STALLs.
                           int  rc     = 0;
                           auto before = got;
-                          (void)readOn(dev, f.endpoint, got, Length, 300ms, 0, &rc);
+                          (void)readOn(dev, f.endpoint, got, length, 300ms, 0, &rc);
                           if(rc != LIBUSB_ERROR_PIPE) {
                               return std::format(
                                 "a halted endpoint answered {} ({} more bytes) instead of a STALL",
@@ -586,9 +586,9 @@ namespace {
                   [&]() -> std::optional<std::string> {
                       start(f);
                       std::uint64_t got  = 0;
-                      std::uint64_t half = Length / 2;
+                      std::uint64_t half = length / 2;
                       if(auto why = readOn(dev, f.endpoint, got, half, 1ms, 2000)) { return why; }
-                      return readOn(dev, f.endpoint, got, Length, 3ms, 1000);
+                      return readOn(dev, f.endpoint, got, length, 3ms, 1000);
                   });
             }
             dev.setMode(Mode::idle);
@@ -599,7 +599,7 @@ namespace {
             // the RP boards, 256 on the SAM D21, whose buffer is 1024 - 1500 fixed bytes here
             // were more than it can hold, and read as a device that lost them).
             std::size_t const half    = maxMessage / 4;
-            auto const        data    = patternBytes(2 * half);
+            auto              data    = patternBytes(2 * half);
             auto              arrived = [&](std::size_t expected) -> std::optional<std::string> {
                 UsbStress::Stats s{};
                 for(int i = 0; i < 50; ++i) {
@@ -651,10 +651,7 @@ namespace {
                         }
                         int rc = 0;
                         if(std::size_t const n
-                           = dev.bulk(l.outEndpoint,
-                                      std::span{const_cast<std::byte*>(data.data()) + half, half},
-                                      300ms,
-                                      rc);
+                           = dev.bulk(l.outEndpoint, std::span{data}.subspan(half), 300ms, rc);
                            n != 0 || rc != LIBUSB_ERROR_PIPE)
                         {
                             return std::format("a halted endpoint took {} bytes ({})",
@@ -704,11 +701,11 @@ namespace {
                 [&]() -> std::optional<std::string> {
                     {
                         auto const dev = open(ctx, o);
-                        dev.controlOut(
+                        static_cast<void>(dev.controlOut(
                           reqType(LIBUSB_REQUEST_TYPE_STANDARD, LIBUSB_RECIPIENT_INTERFACE),
                           LIBUSB_REQUEST_CLEAR_FEATURE,
                           0,
-                          static_cast<std::uint16_t>(dev.layout().resetInterface));
+                          static_cast<std::uint16_t>(dev.layout().resetInterface)));
                     }
                     std::this_thread::sleep_for(2s);
                     if(Device::find(ctx, o.main, o.board)) { return std::nullopt; }
@@ -717,17 +714,16 @@ namespace {
                         if(auto const bootsel = findBootsel(ctx)) {
                             std::println(
                               "        rebooted into BOOTSEL; recovering with `picotool reboot`");
-                            auto const cmd
-                              = std::format("picotool reboot --bus {} --address {} >/dev/null 2>&1",
-                                            bootsel->first,
-                                            bootsel->second);
-                            if(std::system(cmd.c_str()) != 0) {
+                            std::string output;   // not shown
+                            if(runProgram(picotoolReboot({}, *bootsel), output) != 0) {
                                 std::println(
                                   "        picotool reboot failed - replug or reflash the board");
                             }
                             try {
                                 open(ctx, o, 15s);
-                            } catch(std::exception const&) {}
+                            } catch(std::exception const& e) {
+                                std::println("        the board did not come back: {}", e.what());
+                            }
                             return "the device rebooted into BOOTSEL";
                         }
                         std::this_thread::sleep_for(100ms);
@@ -750,9 +746,14 @@ namespace {
         }
         auto       dev = open(ctx, o);
         auto const l   = dev.layout();
-        auto const hid = static_cast<std::uint16_t>(*l.hidInterface);
+        if(!l.hidInterface) {
+            r.fail("HID interface", "the layout of this device names none");
+            return r.failures;
+        }
+        int const  hidInterface = *l.hidInterface;
+        auto const hid          = static_cast<std::uint16_t>(hidInterface);
         try {
-            dev.claim(*l.hidInterface);   // usbhid off it
+            dev.claim(hidInterface);   // usbhid off it
         } catch(std::exception const& e) {
             r.check("claim the HID interface",
                     [&] { return std::optional<std::string>{e.what()}; });
@@ -881,28 +882,28 @@ namespace {
         r.check(
           "256 KiB into a paused device: nothing lost once it reads again",
           [&]() -> std::optional<std::string> {
-              static constexpr std::size_t Total = 256UZ * 1024UZ;
+              static constexpr std::size_t total = 256UZ * 1024UZ;
               std::mt19937                 rng{5};
-              auto const                   data = randomBytes(rng, Total);
+              auto const                   data = randomBytes(rng, total);
 
               // A device that applies back-pressure stops accepting; one that drops keeps going.
               std::size_t accepted = 0;
-              while(accepted < Total) {
+              while(accepted < total) {
                   auto const chunk
                     = std::span{data}.subspan(accepted,
-                                              std::min<std::size_t>(4096, Total - accepted));
+                                              std::min<std::size_t>(4096, total - accepted));
                   std::size_t const n = ch->write(chunk, 500ms);
                   accepted += n;
                   if(n < chunk.size()) { break; }
               }
-              std::println("        device accepted {} of {} bytes while paused", accepted, Total);
+              std::println("        device accepted {} of {} bytes while paused", accepted, total);
 
               dev.setMode(Mode::sink);
               // Once paused writes are released, the rest follows.
-              while(accepted < Total) {
+              while(accepted < total) {
                   auto const chunk
                     = std::span{data}.subspan(accepted,
-                                              std::min<std::size_t>(4096, Total - accepted));
+                                              std::min<std::size_t>(4096, total - accepted));
                   std::size_t const n = ch->write(chunk, 2s);
                   accepted += n;
                   if(n == 0) { break; }
@@ -931,8 +932,8 @@ namespace {
                                      accepted,
                                      accepted - received);
               }
-              if(accepted != Total) {
-                  return std::format("only {} of {} bytes were ever accepted", accepted, Total);
+              if(accepted != total) {
+                  return std::format("only {} of {} bytes were ever accepted", accepted, total);
               }
               return expectEq("Adler-32", std::uint32_t{s.rxAdler}, adler.value());
           });
@@ -1070,7 +1071,7 @@ namespace {
         return r.failures;
     }
 
-    constexpr std::array<SuiteInfo, 20> Suites{
+    constexpr std::array<SuiteInfo, 20> suiteTable{
       {
        {"desc",
          "descriptors: class triple, bcdUSB, bmAttributes, wLength, ACM caps / BOS + MS OS 2.0",
@@ -1124,18 +1125,18 @@ namespace {
        }
     };
 
-    constexpr SuiteInfo RaceSuite{
+    constexpr SuiteInfo raceSuite{
       "race",
       "echo flood with random halt clears and reconfigurations (--seconds)",
       suiteRace};
 
-    constexpr auto AllSuites = [] {
-        std::array<SuiteInfo, Suites.size() + 1> all{};
-        std::ranges::copy(Suites, all.begin());
-        all.back() = RaceSuite;
+    constexpr auto allSuites = [] {
+        std::array<SuiteInfo, suiteTable.size() + 1> all{};
+        std::ranges::copy(suiteTable, all.begin());
+        all.back() = raceSuite;
         return all;
     }();
 }   // namespace
 
-std::span<SuiteInfo const> suites() { return AllSuites; }
+std::span<SuiteInfo const> suites() { return allSuites; }
 }   // namespace usbstress
