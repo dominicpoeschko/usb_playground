@@ -1,0 +1,59 @@
+name: CI
+
+# The host tests (host/CMakeLists.txt): usblog's decoder and printing, the firmware's USB log backend (src/UsbLog.hpp)
+# compiled for the host, and usblog end to end on a recorded stream. A lone checkout of this repository is all they
+# need: uc_log (with remote_fmt) is fetched by host/CMakeLists.txt when the kvasir_work sibling is not there. usbstress
+# is built too (it needs libusb and Boost); its suites need the boards and are not run here.
+
+on:
+    push:
+        branches:
+            - master
+    pull_request:
+        branches:
+            - master
+    workflow_dispatch:
+
+jobs:
+    test:
+        name: ${{ matrix.compiler.cc }}
+        runs-on: ubuntu-latest
+        container:
+            image: archlinux:latest
+        strategy:
+            fail-fast: false
+            matrix:
+                compiler:
+                    - {cc: gcc, cxx: g++}
+                    - {cc: clang, cxx: clang++}
+
+        steps:
+            - name: Set up C++ environment
+              run: |
+                pacman -Syu --noconfirm --disable-download-timeout
+                pacman -S --noconfirm --disable-download-timeout git cmake ninja base-devel python pkgconf libusb boost ${{ matrix.compiler.cc == 'clang' && 'clang' || '' }}
+
+            - name: Checkout repository
+              uses: actions/checkout@v7
+
+            # Release with its asserts (-O3, no NDEBUG): the libraries' assert()s run, as they do in the firmware
+            - name: Configure CMake
+              run: cmake -S host -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE=-O3
+              env:
+                CC: ${{ matrix.compiler.cc }}
+                CXX: ${{ matrix.compiler.cxx }}
+
+            - name: Build
+              run: cmake --build build -j"$(nproc)"
+
+            - name: Run tests
+              run: ctest --test-dir build --output-on-failure -j"$(nproc)"
+
+            # clang-tidy (Kvasir_SDK master's tools/tidy.py and .clang-tidy, .github/actions/tidy) over this tree:
+            # this repository's findings fail, the libraries' are counted as foreign
+            - name: clang-tidy
+              if: matrix.compiler.cc == 'clang' && !matrix.compiler.sanitizer
+              uses: kvasir-io/Kvasir_SDK/.github/actions/tidy@master
+              timeout-minutes: 30
+              with:
+                trees: build

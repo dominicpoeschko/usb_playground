@@ -1,0 +1,11 @@
+# usb_playground: let the logged-in user drive runtime suspend, authorization and the hub port of
+# the two test devices, for the `suspend` and `unplug` suites of usbstress.
+#
+#   sudo cp udev/99-usb-playground.rules /etc/udev/rules.d/ && sudo udevadm control --reload
+#   then replug the boards (or reflash them)
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2e8a", ATTR{idProduct}=="0009|000a", \
+  RUN+="/bin/sh -c 'chmod 0666 /sys%p/power/control /sys%p/power/autosuspend_delay_ms /sys%p/authorized; chmod 0666 /sys%p/port/disable 2>/dev/null || true'"
+# The device nodes themselves (usbstress, and usblog reading the log main's log interface - 2e8a:0009 like bulk):
+# any user may open them, no root. picotool's 60-picotool.rules gives the logged-in user the same for 0009 and 000a
+# (uaccess, which only works in a file numbered below 73 - hence MODE here); this line is for a machine without it.
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="2e8a", ATTR{idProduct}=="0009|000a", MODE="0666"

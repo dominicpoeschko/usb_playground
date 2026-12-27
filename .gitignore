@@ -1,0 +1,8 @@
+build_*
+docker_build
+.baseline
+results
+compile_commands.json
+.cache
+__pycache__
+.kvasir_sdk
