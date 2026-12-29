@@ -179,11 +179,11 @@ with `loadbin ... 0x00000000` and set `BOOTPROT` again).
 The sequence is NVMCTRL's, the same one `Kvasir::Fuses::setFuseBits` uses in firmware
 (`chip_atsamd21/src/chip/Fuses.hpp`): `ADDR` is a **half-word offset inside the auxiliary section**
 (0x00804000 - 0x00800000) / 2 = 0x2000, then Erase Auxiliary Row, Page Buffer Clear, write the
-new user row words, Write Auxiliary Page. As a J-Link command file (word 0 read back first, only
+new user row words, Write Auxiliary Page. As a J-Link command file for
+`JLinkExe -USB <your J-Link> -If SWD -Device ATSAMD21G18A -Speed 4000 -CommandFile <file>` (word 0 read back first, only
 bits 2:0 changed - everything else in the row has to be written back unchanged):
 
 ```
-USB "<your J-Link>"
 connect
 r
 h
