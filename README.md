@@ -203,3 +203,7 @@ mem32 0x00804000 2            // 0xD800C777 0xFFFF005D
 mem32 0x41004018 1            // STATUS 0: no NVM error
 q
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE).
