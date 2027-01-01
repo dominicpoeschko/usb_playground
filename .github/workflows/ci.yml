@@ -38,7 +38,7 @@ jobs:
 
             # Release with its asserts (-O3, no NDEBUG): the libraries' assert()s run, as they do in the firmware
             - name: Configure CMake
-              run: cmake -S host -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE=-O3
+              run: cmake -S host -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE=-O3 -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
               env:
                 CC: ${{ matrix.compiler.cc }}
                 CXX: ${{ matrix.compiler.cxx }}
